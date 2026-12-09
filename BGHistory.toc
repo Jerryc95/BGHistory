@@ -1,18 +1,19 @@
-## Interface: 100002
+## Interface: 120107, 16001
 ## Title: BGHistory
-## Notes: Keep track of battleground game history.
+## Notes: Keeps a history of your battleground wins, losses and stats.
 ## Author: Ruinsaken / Jerry
-## Version 1.0
-## savedVariables: BGHistoryAccountDB
-## savedVariablesPerCharacter: BGHistoryCharDB
+## Version: 2.0.0
+## Category: PvP
+## IconTexture: Interface\Icons\INV_BannerPVP_02
+## AddonCompartmentFunc: BGHistory_OnAddonCompartmentClick
+## SavedVariables: BGHistoryDB, BGHistoryAccountDB
+## SavedVariablesPerCharacter: BGHistoryCharDB
 
-BGHistory.lua
-BGHistoryAccountDB.lua
-BGHistoryCharDB.lua
-AddonLoadedHandler.lua
-BGCompleteHandler.lua
-FrameUpdateHandler.lua
-MainFrame.lua
-BGFrame.lua
-SummaryFrame.lua
-DetailFrame.lua
+Core.lua
+Recorder.lua
+Stats.lua
+UI\Main.lua
+UI\BattlegroundList.lua
+UI\StatsPanel.lua
+UI\MatchList.lua
+UI\MinimapButton.lua

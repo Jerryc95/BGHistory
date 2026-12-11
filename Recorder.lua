@@ -29,6 +29,7 @@ local function InBattleground()
     end
     return isBG, ns.String(name), ns.Number(instanceID), instanceType
 end
+ns.InBattleground = InBattleground
 
 local function SafeCall(fn, ...)
     if not fn then return nil end
@@ -155,6 +156,7 @@ function Recorder:Record(winner, duration, source)
     recordedThisInstance = true
     ns.db.lastRecorded = { bg = bg, char = ns.charKey, t = match.t }
     ns.AddMatch(match)
+    if ns.Versus then ns.Versus:MatchEnded(match) end
 
     self.lastCapture = {
         source = source,
@@ -202,6 +204,7 @@ function Recorder:PrintDebug()
     for event in pairs(ns.handlers) do events[#events + 1] = event end
     table.sort(events)
     ns.Print("Listening to: %s", table.concat(events, ", "))
+    if ns.Versus then ns.Versus:PrintDebug() end
 
     local c = self.lastCapture
     if not c then

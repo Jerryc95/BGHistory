@@ -1,8 +1,8 @@
 ## Interface: 120107, 16001
-## Title: BGHistory
-## Notes: Keeps a history of your battleground wins, losses and stats.
+## Title: Warpath
+## Notes: Keeps a history of your battlegrounds, and your record against each class there and in world PvP.
 ## Author: Ruinsaken / Jerry
-## Version: 2.0.0
+## Version: 2.1.0
 ## Category: PvP
 ## IconTexture: Interface\Icons\INV_BannerPVP_02
 ## AddonCompartmentFunc: BGHistory_OnAddonCompartmentClick
@@ -11,9 +11,11 @@
 
 Core.lua
 Recorder.lua
+Versus.lua
 Stats.lua
 UI\Main.lua
 UI\BattlegroundList.lua
 UI\StatsPanel.lua
 UI\MatchList.lua
+UI\VersusPanel.lua
 UI\MinimapButton.lua

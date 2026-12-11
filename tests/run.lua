@@ -1,4 +1,4 @@
--- Offline tests for BGHistory. Loads the addon against a mocked WoW API.
+-- Offline tests for Warpath (folder name BGHistory). Loads the addon against a mocked WoW API.
 -- Run from the repo root:  luajit tests/run.lua
 -- Not listed in the TOC, so the game never loads it.
 
@@ -60,6 +60,7 @@ function Mock:GetEffectiveScale() return 1 end
 function Mock:CreateFontString() return Mock.new("FontString") end
 function Mock:CreateTexture() return Mock.new("Texture") end
 function Mock:SetScrollChild(c) self.child = c end
+function Mock:SetTextColor(r, g, b) self.color = { r, g, b } end
 
 function CreateFrame(kind, name) return Mock.new(kind, name) end
 UIParent = Mock.new("Frame")
@@ -88,10 +89,19 @@ WOW_PROJECT_ID = 1
 
 local player = { name = "Ruinsaken", realm = "Stormrage", faction = "Horde", class = "WARRIOR" }
 function UnitFullName() return player.name, player.realm end
-function UnitName() return player.name end
-function UnitClass() return "Warrior", player.class end
+local unitsRef
+function UnitName(u)
+    local e = unitsRef and unitsRef[u]
+    if e then return e.name end
+    return player.name
+end
+function UnitClass(u)
+    local e = unitsRef and unitsRef[u]
+    if e then return e.class, e.class end
+    return "Warrior", player.class
+end
 function UnitFactionGroup() return player.faction end
-function UnitGUID() return "Player-1-ABC" end
+function UnitGUID(u) return u == "pet" and "Pet-0-1" or "Player-1-ABC" end
 function GetRealmName() return player.realm end
 function GetBuildInfo() return "1.60.1", "99999", "Nov 4 2026", 16001 end
 
@@ -128,6 +138,47 @@ end
 
 local function lastChat() return chat[#chat] or "" end
 
+-- Timers run when the test advances the clock.
+local timers, now = {}, 1000
+function GetTime() return now end
+C_Timer = { After = function(delay, fn) timers[#timers + 1] = { at = now + delay, fn = fn } end }
+local function advance(sec)
+    local stop = now + sec
+    while true do
+        local due
+        for i, t in ipairs(timers) do
+            if t.at <= stop and (not due or t.at < timers[due].at) then due = i end
+        end
+        if not due then break end
+        local t = table.remove(timers, due)
+        clock = clock + math.floor(t.at - now)
+        now = t.at
+        t.fn()
+    end
+    now = stop
+end
+
+-- Kill and death data. units[token] = { name, class, enemy, dead }
+local units, guidClass, board, recaps = {}, {}, {}, {}
+unitsRef = units
+local kbStat, recapNow, meterDeaths = "--", nil, nil
+function UnitIsPlayer(u) return units[u] ~= nil end
+function UnitCanAttack(_, u) return units[u] ~= nil and units[u].enemy ~= false end
+function UnitIsDeadOrGhost(u) return units[u] ~= nil and units[u].dead == true end
+function GetPlayerInfoByGUID(guid)
+    if guidClass[guid] then return guidClass[guid], guidClass[guid], "Orc", "Orc", 2, "X", "" end
+end
+function GetStatistic(id) return id == 1491 and kbStat or nil end
+function GetNumBattlefieldScores() return #board end
+C_PvP.GetScoreInfo = function(i) return board[i] end
+C_DeathRecap = { GetRecapEvents = function(id) if id then return recaps[id] end return recapNow end }
+Enum = { DamageMeterType = { Deaths = 9 }, DamageMeterSessionType = { Current = 1, Overall = 0 } }
+C_DamageMeter = { GetCombatSessionFromType = function() return meterDeaths end }
+LOCALIZED_CLASS_NAMES_MALE = { MAGE = "Mage", ROGUE = "Rogue", WARRIOR = "Warrior", DRUID = "Druid" }
+RAID_CLASS_COLORS = { MAGE = { r = 0.2, g = 0.8, b = 0.9 } }
+function GetNumClasses() return 3 end
+function GetClassInfo(i) local c = ({ "WARRIOR", "MAGE", "ROGUE" })[i] return LOCALIZED_CLASS_NAMES_MALE[c], c, i end
+
 ---------------------------------------------------------------------------
 -- Load the addon in TOC order
 ---------------------------------------------------------------------------
@@ -158,6 +209,11 @@ fire("ADDON_LOADED", "SomeOtherAddon")
 check(ns.db == nil, "ignores other addons' ADDON_LOADED")
 fire("ADDON_LOADED", "BGHistory")
 check(ns.db ~= nil, "db created")
+ns.Print("hi")
+check(lastChat():find("Warpath"), "chat uses the new name: " .. lastChat())
+eq(SLASH_BGHISTORY3, "/warpath", "new slash command")
+eq(SLASH_BGHISTORY2, "/bgh", "old slash command kept")
+chat[#chat] = nil
 eq(ns.charKey, "Ruinsaken-Stormrage", "character key")
 check(registered.PVP_MATCH_COMPLETE ~= nil, "PVP_MATCH_COMPLETE registered")
 check(registered.UPDATE_BATTLEFIELD_SCORE ~= nil, "fallback event registered")
@@ -331,8 +387,163 @@ eq(ns.FormatDuration(65), "1:05", "duration m:ss")
 ns.db.matches = saved
 
 ---------------------------------------------------------------------------
+-- Versus: kills and deaths by class
+---------------------------------------------------------------------------
+player.name, player.faction, player.class = "Frosty", "Horde", "MAGE"
+score = { faction = 0 }
+ns.InitDB()
+wipe(ns.db.versus)
+wipe(timers)
+leave()
+local ME = "Player-1-ABC"
+local function vs(scope, class, bg)
+    local rows = ns.Stats:Versus({ scope = scope, class = class, bg = bg })
+    return rows
+end
+local function cell(rows, class, key) return rows[class] and rows[class][key] or 0 end
+
+-- World kills
+guidClass = guidClass or {}
+guidClass["Player-9-ROG"], guidClass["Player-9-MAG"] = "ROGUE", "MAGE"
+fire("PARTY_KILL", ME, "Player-9-ROG")
+eq(cell(vs("world"), "ROGUE", "k"), 1, "world kill counted")
+fire("PARTY_KILL", "Pet-0-1", "Player-9-MAG")
+eq(cell(vs("world"), "MAGE", "k"), 1, "pet's kill counted")
+fire("PARTY_KILL", "Player-5-FRIEND", "Player-9-ROG")
+fire("PARTY_KILL", ME, "Creature-0-1")
+fire("PARTY_KILL", SECRET, SECRET)
+eq(cell(vs("world"), "ROGUE", "k"), 1, "teammate, NPC and hidden world kills ignored")
+eq(next(vs("bg")), nil, "world kills are not battleground kills")
+fire("PARTY_KILL", ME, "Player-9-LATE")
+guidClass["Player-9-LATE"] = "DRUID"
+advance(1.5)
+eq(cell(vs("world"), "DRUID", "k"), 1, "class learned on a retry")
+fire("PARTY_KILL", ME, "Player-9-NEVER")
+advance(10)
+eq(cell(vs("world"), ns.UNKNOWN_CLASS, "k"), 1, "never-known class counted as unknown")
+
+-- World deaths
+recapNow = { { timestamp = clock, sourceGUID = "Player-9-ROG", sourceName = "Stabby" } }
+fire("PLAYER_DEAD")
+fire("PLAYER_DEAD")
+advance(20)
+eq(cell(vs("world"), "ROGUE", "d"), 1, "world death counted once")
+recapNow = { { timestamp = clock, sourceGUID = "Creature-0-7", sourceName = "Hogger" } }
+fire("PLAYER_DEAD")
+advance(20)
+eq(cell(vs("world"), "ROGUE", "d"), 1, "killed by a creature: not PvP")
+recapNow = { { timestamp = clock, event = "ENVIRONMENTAL_DAMAGE" }, { timestamp = clock, sourceGUID = "Player-9-MAG" } }
+fire("PLAYER_DEAD")
+advance(20)
+eq(cell(vs("world"), "MAGE", "d"), 1, "fell after a mage hit us: the mage gets it")
+recapNow = { { timestamp = clock - 500, sourceGUID = "Player-9-ROG" } }
+fire("PLAYER_DEAD")
+advance(20)
+eq(cell(vs("world"), "ROGUE", "d"), 1, "stale recap not used")
+units.target = { name = "Nemesis", class = "DRUID" }
+fire("PLAYER_TARGET_CHANGED")
+units.target = nil
+recapNow = { { timestamp = clock, sourceName = "Nemesis" } }
+fire("PLAYER_DEAD")
+advance(20)
+eq(cell(vs("world"), "DRUID", "d"), 1, "name-only recap matched to a player seen earlier")
+
+-- Battleground kills, where the game hides both sides
+local WSG = "Warsong Gulch"
+kbStat = "40"
+enterBG(WSG, 489)
+units.target = { name = "Pyro", class = "MAGE" }
+kbStat = "41"
+fire("PARTY_KILL", SECRET, SECRET)
+units.nameplate1 = { name = "Other", class = "ROGUE", dead = true }
+fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+units.nameplate2 = { name = "Pyro", class = "MAGE", dead = true }
+fire("NAME_PLATE_UNIT_REMOVED", "nameplate2")
+advance(2)
+eq(cell(vs("bg"), "MAGE", "k"), 1, "hidden kill goes to our target")
+eq(cell(vs("bg"), "ROGUE", "k"), 0, "not to someone else who died")
+fire("PARTY_KILL", SECRET, SECRET) -- statistic didn't move: a teammate's
+fire("NAME_PLATE_UNIT_REMOVED", "nameplate1")
+advance(2)
+eq(cell(vs("bg"), "ROGUE", "k"), 0, "teammate's hidden kill ignored")
+units.target = { name = "Sneak", class = "ROGUE", dead = true }
+kbStat = "42"
+fire("PARTY_KILL", SECRET, SECRET)
+advance(2)
+eq(cell(vs("bg"), "ROGUE", "k"), 1, "nameplates off: dead target counts")
+units.target = nil
+kbStat = "43"
+fire("PARTY_KILL", SECRET, SECRET)
+units.nameplate3 = { name = "Walker", class = "WARRIOR" }
+fire("NAME_PLATE_UNIT_REMOVED", "nameplate3")
+advance(2)
+eq(cell(vs("bg"), "WARRIOR", "k"), 0, "a living player leaving view is not a victim")
+
+-- Battleground deaths: hidden at first, then readable through the damage meter
+recapNow = { { timestamp = clock, sourceGUID = SECRET, sourceName = SECRET } }
+board = board or {}
+board[1] = { name = "Frosty", classToken = "MAGE" }
+board[2] = { name = "Backstab-Realm", classToken = "ROGUE" }
+fire("PLAYER_DEAD")
+advance(2)
+eq(cell(vs("bg"), "ROGUE", "d"), 0, "hidden recap: nothing yet")
+recaps[77] = { { timestamp = clock, sourceName = "Backstab" } }
+meterDeaths = { durationSeconds = 100, combatSources = {
+    { isLocalPlayer = false, deathRecapID = 78, deathTimeSeconds = 99 },
+    { isLocalPlayer = true, deathRecapID = 77, deathTimeSeconds = 95 },
+} }
+advance(20)
+eq(cell(vs("bg"), "ROGUE", "d"), 1, "killer found through the damage meter and scoreboard")
+fire("PLAYER_DEAD") -- the meter still only knows the last death
+advance(20)
+eq(cell(vs("bg"), "ROGUE", "d"), 1, "a recap is never used twice")
+meterDeaths = SECRET
+C_DeathRecap.GetRecapEvents = function() error("boom") end
+fire("PLAYER_DEAD")
+advance(20)
+eq(cell(vs("bg"), "ROGUE", "d"), 1, "recap errors are harmless")
+meterDeaths = nil
+C_DeathRecap.GetRecapEvents = function(id) if id then return recaps[id] end return recapNow end
+
+-- End of match: the scoreboard says 5 KB and 3 deaths; we identified 2 and 1.
+score = { killingBlows = 5, honorableKills = 9, deaths = 3, faction = 0 }
+fire("PVP_MATCH_COMPLETE", 0, 600)
+leave()
+advance(20)
+eq(cell(vs("bg"), ns.UNKNOWN_CLASS, "k"), 3, "unidentified kills")
+eq(cell(vs("bg"), ns.UNKNOWN_CLASS, "d"), 2, "unidentified deaths")
+eq(cell(vs("bg", nil, WSG), "MAGE", "k"), 1, "filter by battleground")
+eq(next(vs("bg", nil, "Arathi Basin")), nil, "other battleground empty")
+
+-- A match we only saw part of (reload) is not reconciled.
+enterBG("Arathi Basin", 529)
+fire("PLAYER_ENTERING_WORLD", false, true)
+fire("PVP_MATCH_COMPLETE", 0, 600)
+advance(20)
+eq(next(vs("bg", nil, "Arathi Basin")), nil, "reloaded match not reconciled")
+leave()
+
+-- Arenas and dungeons don't count.
+enterBG("Nagrand Arena", 1505, "arena")
+fire("PARTY_KILL", ME, "Player-9-ROG")
+eq(cell(vs("all"), "ROGUE", "k"), 2, "arena kill ignored")
+leave()
+
+-- By the class you play
+player.name, player.class = "Grunt", "WARRIOR"
+ns.InitDB()
+fire("PARTY_KILL", ME, "Player-9-ROG")
+eq(cell(vs("all"), "ROGUE", "k"), 3, "overall vs. rogue")
+eq(cell(vs("all", "MAGE"), "ROGUE", "k"), 2, "mage vs. rogue")
+eq(cell(vs("all", "WARRIOR"), "ROGUE", "k"), 1, "warrior vs. rogue")
+player.name, player.class = "Frosty", "MAGE"
+ns.InitDB()
+
+---------------------------------------------------------------------------
 -- UI and slash commands
 ---------------------------------------------------------------------------
+player.name, player.faction, player.class = "Alt", "Alliance", "WARRIOR"
+ns.InitDB()
 local frame = _G.BGHistoryFrame
 check(frame ~= nil, "main frame exists")
 frame.shown = false
@@ -356,6 +567,41 @@ check(ok, "account-wide refresh: " .. tostring(err))
 ok, err = pcall(ns.UI.SelectBG, ns.UI, nil)
 check(ok, "all-BG refresh: " .. tostring(err))
 
+-- Versus view
+player.name, player.class = "Frosty", "MAGE"
+ns.InitDB()
+ok, err = pcall(SlashCmdList.BGHISTORY, "vs")
+check(ok, "/bgh vs: " .. tostring(err))
+check(ns.UI.versusPanel:IsShown() and not ns.UI.statsPanel:IsShown(), "versus view replaces the matches view")
+local function versusRow(name)
+    for _, r in ipairs(ns.UI.versusPanel.rows) do
+        if r:IsShown() and r.name:GetText() == name then return r end
+    end
+end
+ns.UI:SelectScope("all")
+eq(ns.UI.versusPanel.title:GetText(), "Vs. class: All PvP", "versus title")
+local rogue = versusRow("Rogue")
+eq(rogue and rogue.groups[1].k:GetText(), "2", "row: mage kills on rogues")
+eq(rogue and rogue.groups[2].k:GetText(), "3", "row: overall kills on rogues")
+eq(rogue and rogue.groups[2].ratio:GetText(), "1.50", "row: K/D")
+check(versusRow("Warrior") ~= nil, "classes without data still listed")
+check(versusRow("Not identified") ~= nil, "unidentified row shown")
+eq(versusRow("Total") and versusRow("Total").groups[1].d:GetText(), "6", "total deaths")
+ns.UI:SelectScope("world")
+eq(versusRow("Rogue").groups[1].k:GetText(), "1", "world only")
+ok, err = pcall(ns.UI.SelectBG, ns.UI, "Warsong Gulch")
+check(ok and ns.UI.versusPanel.title:GetText() == "Vs. class: Warsong Gulch", "versus for one battleground: " .. tostring(err))
+for _, o in ipairs(allFrames) do
+    if rawget(o, "scope") and o.scripts.OnEnter then
+        ok, err = pcall(o.scripts.OnEnter, o)
+        if not ok then check(false, "list tooltip: " .. tostring(err)) break end
+    end
+end
+ns.UI:SelectScope("world")
+ok, err = pcall(ns.UI.SetView, ns.UI, "matches")
+check(ok and ns.UI.statsPanel:IsShown() and not ns.UI.versusPanel:IsShown(), "back to matches: " .. tostring(err))
+eq(ns.UI.statsPanel.title:GetText(), "All Battlegrounds", "matches view never shows world PvP")
+
 for _, cmd in ipairs({ "debug", "debug on", "debug off", "help", "minimap", "minimap", "announce", "announce", "nonsense", "reset" }) do
     ok, err = pcall(SlashCmdList.BGHISTORY, cmd)
     check(ok, "/bgh " .. cmd .. ": " .. tostring(err))
@@ -364,6 +610,7 @@ eq(popups[1], "BGHISTORY_RESET", "reset asks for confirmation")
 StaticPopupDialogs.BGHISTORY_RESET.OnAccept()
 eq(#ns.db.matches, 0, "reset clears matches")
 check(next(ns.db.legacy) == nil, "reset clears legacy")
+check(next(ns.db.versus) == nil, "reset clears versus")
 
 ok, err = pcall(BGHistory_OnAddonCompartmentClick)
 check(ok, "addon compartment click: " .. tostring(err))

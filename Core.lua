@@ -1,7 +1,12 @@
--- BGHistory core: namespace, saved data, migration, events and slash commands.
+-- Warpath core: namespace, saved data, migration, events and slash commands.
+--
+-- The addon used to be called BGHistory. The folder, saved variables and frame
+-- names keep that name: the game stores saved data by folder name, so renaming
+-- it would disconnect everyone's history.
 local ADDON_NAME, ns = ...
 
 ns.name = ADDON_NAME
+ns.title = "Warpath" -- the name players see
 ns.version = (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(ADDON_NAME, "Version") or "dev"
 
 local DB_VERSION = 2
@@ -37,7 +42,7 @@ ns.LEGACY_KEYS = {
 
 function ns.Print(msg, ...)
     local text = select("#", ...) > 0 and msg:format(...) or msg
-    DEFAULT_CHAT_FRAME:AddMessage("|cff33aaffBGHistory|r: " .. text)
+    DEFAULT_CHAT_FRAME:AddMessage("|cff33aaff" .. ns.title .. "|r: " .. text)
 end
 
 -- Some clients (Midnight-era rules, which Forever inherits) can hand addons
@@ -82,6 +87,7 @@ local function Defaults(db)
     db.matches = db.matches or {}
     db.legacy = db.legacy or {}            -- [charKey][bgName] = totals from v1
     db.characters = db.characters or {}    -- [charKey] = { class, faction }
+    db.versus = db.versus or {}            -- [charKey][battleground or ns.WORLD][enemy class] = { k, d }
     db.settings = db.settings or {}
     local s = db.settings
     if s.announce == nil then s.announce = true end
@@ -169,23 +175,25 @@ end
 function ns.On(event, fn)
     if not IsValidEvent(event) then return false end
     local ok = pcall(frame.RegisterEvent, frame, event)
-    if ok then ns.handlers[event] = fn end
+    if ok then
+        ns.handlers[event] = ns.handlers[event] or {}
+        table.insert(ns.handlers[event], fn)
+    end
     return ok
 end
 
 frame:SetScript("OnEvent", function(_, event, ...)
-    local fn = ns.handlers[event]
-    if fn then fn(...) end
+    for _, fn in ipairs(ns.handlers[event] or {}) do fn(...) end
 end)
 
-frame:RegisterEvent("ADDON_LOADED")
-ns.handlers.ADDON_LOADED = function(name)
+ns.On("ADDON_LOADED", function(name)
     if name ~= ADDON_NAME then return end
     frame:UnregisterEvent("ADDON_LOADED")
     ns.InitDB()
     if ns.Recorder then ns.Recorder:Init() end
+    if ns.Versus then ns.Versus:Init() end
     if ns.UI and ns.UI.InitMinimapButton then ns.UI:InitMinimapButton() end
-end
+end)
 
 ---------------------------------------------------------------------------
 -- Slash commands and addon compartment
@@ -201,12 +209,13 @@ function BGHistory_OnAddonCompartmentClick()
 end
 
 StaticPopupDialogs["BGHISTORY_RESET"] = {
-    text = "Delete all BGHistory match data on this account?\n\nThis can't be undone.",
+    text = "Delete all " .. ns.title .. " data on this account?\n\nThis can't be undone.",
     button1 = YES,
     button2 = NO,
     OnAccept = function()
         wipe(ns.db.matches)
         wipe(ns.db.legacy)
+        wipe(ns.db.versus)
         ns.Print("All match data deleted.")
         if ns.UI and ns.UI.Refresh then ns.UI:Refresh() end
     end,
@@ -219,6 +228,9 @@ StaticPopupDialogs["BGHISTORY_RESET"] = {
 local commands = {
     [""] = ToggleWindow,
     show = ToggleWindow,
+    vs = function()
+        if ns.UI and ns.UI.ShowView then ns.UI:ShowView("versus") end
+    end,
     minimap = function()
         ns.db.settings.minimap = not ns.db.settings.minimap
         if ns.UI and ns.UI.UpdateMinimapButton then ns.UI:UpdateMinimapButton() end
@@ -239,17 +251,19 @@ local commands = {
     reset = function() StaticPopup_Show("BGHISTORY_RESET") end,
     help = function()
         ns.Print("v%s commands:", ns.version)
-        ns.Print("  /bgh  - open or close the window")
+        ns.Print("  /warpath or /bgh  - open or close the window")
+        ns.Print("  /bgh vs  - open the window on your record against each class")
         ns.Print("  /bgh minimap  - show or hide the minimap button")
         ns.Print("  /bgh announce  - toggle the chat summary after each match")
         ns.Print("  /bgh debug  - show what the game reported for the last match")
         ns.Print("  /bgh debug on|off  - print that automatically after every match")
-        ns.Print("  /bgh reset  - delete all recorded matches")
+        ns.Print("  /bgh reset  - delete all recorded data")
     end,
 }
 
 SLASH_BGHISTORY1 = "/bghistory"
 SLASH_BGHISTORY2 = "/bgh"
+SLASH_BGHISTORY3 = "/warpath"
 SlashCmdList.BGHISTORY = function(msg)
     local cmd, arg = (msg or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
     local fn = commands[cmd] or commands.help

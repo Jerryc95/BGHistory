@@ -44,10 +44,11 @@ local RIGHT = {
 }
 
 local panel = UI.Panel(UI.frame, "All Battlegrounds")
-panel:SetPoint("TOPLEFT", UI.frame, "TOPLEFT", 250, -32)
-panel:SetPoint("TOPRIGHT", UI.frame, "TOPRIGHT", -12, -32)
+panel:SetPoint("TOPLEFT", UI.frame, "TOPLEFT", 250, UI.CONTENT_TOP)
+panel:SetPoint("TOPRIGHT", UI.frame, "TOPRIGHT", -12, UI.CONTENT_TOP)
 panel:SetHeight(196)
 UI.statsPanel = panel
+UI:AddToView("matches", panel)
 
 local cells = {}
 

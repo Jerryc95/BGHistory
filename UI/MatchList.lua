@@ -28,6 +28,7 @@ local RESULT = {
 local panel = UI.Panel(UI.frame, "Recent matches")
 panel:SetPoint("TOPLEFT", UI.statsPanel, "BOTTOMLEFT", 0, -8)
 panel:SetPoint("BOTTOMRIGHT", UI.frame, "BOTTOMRIGHT", -12, 12)
+UI:AddToView("matches", panel)
 
 local allChars = CreateFrame("CheckButton", nil, panel, "UICheckButtonTemplate")
 allChars:SetSize(22, 22)

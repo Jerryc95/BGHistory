@@ -138,6 +138,11 @@ function Stats:Battlegrounds()
         end
     end
     for _, m in ipairs(ns.db.matches) do addExtra(m.bg) end
+    for _, places in pairs(ns.db.versus) do
+        for place in pairs(places) do
+            if place ~= ns.WORLD then addExtra(place) end
+        end
+    end
     for _, perBG in pairs(ns.db.legacy) do
         for bg in pairs(perBG) do addExtra(bg) end
     end
@@ -145,4 +150,38 @@ function Stats:Battlegrounds()
     for _, name in ipairs(extra) do add(name) end
 
     return list
+end
+
+-- Killing blows on, and deaths to, each enemy class.
+-- filter = {
+--   class = "MAGE" or nil,      only characters of that class
+--   scope = "all", "world", or "bg" (with bg = name for just one)
+-- }
+-- Returns { [enemy class] = { k, d } } and the totals { k, d }.
+function Stats:Versus(filter)
+    local rows, total = {}, { k = 0, d = 0 }
+    for charKey, places in pairs(ns.db.versus) do
+        local info = ns.db.characters[charKey]
+        if not filter.class or (info and info.class == filter.class) then
+            for place, classes in pairs(places) do
+                local include
+                if filter.scope == "world" then
+                    include = place == ns.WORLD
+                elseif filter.scope == "bg" then
+                    include = place ~= ns.WORLD and (not filter.bg or place == filter.bg)
+                else
+                    include = true
+                end
+                if include then
+                    for class, e in pairs(classes) do
+                        local row = rows[class] or { k = 0, d = 0 }
+                        rows[class] = row
+                        row.k, row.d = row.k + e.k, row.d + e.d
+                        total.k, total.d = total.k + e.k, total.d + e.d
+                    end
+                end
+            end
+        end
+    end
+    return rows, total
 end

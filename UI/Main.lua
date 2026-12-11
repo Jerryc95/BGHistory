@@ -6,6 +6,9 @@ ns.UI = UI
 
 UI.selectedBG = nil       -- nil = all battlegrounds
 UI.allCharacters = false  -- recent matches: this character or the whole account
+UI.view = "matches"       -- "matches" or "versus"
+UI.scope = "all"          -- versus view: "all" PvP, "world", or "bg" (then selectedBG applies)
+UI.CONTENT_TOP = -60      -- where the panels right of the list start, below the view buttons
 
 UI.ICON = "Interface\\Icons\\INV_BannerPVP_02"
 UI.GREEN = { 0.30, 0.85, 0.30 }
@@ -76,7 +79,7 @@ end
 
 local frame = CreateFrame("Frame", "BGHistoryFrame", UIParent, "BasicFrameTemplateWithInset")
 UI.frame = frame
-frame:SetSize(800, 520)
+frame:SetSize(800, 548)
 frame:SetPoint("CENTER")
 frame:SetFrameStrata("HIGH")
 frame:SetToplevel(true)
@@ -95,7 +98,7 @@ if frame.TitleBg then
 else
     frame.titleText:SetPoint("TOP", 0, -5)
 end
-frame.titleText:SetText("BGHistory")
+frame.titleText:SetText(ns.title)
 
 frame:SetScript("OnShow", function() UI:Refresh() end)
 
@@ -103,14 +106,64 @@ function UI:Toggle()
     if frame:IsShown() then frame:Hide() else frame:Show() end
 end
 
+---------------------------------------------------------------------------
+-- Views: what the area right of the battleground list shows
+---------------------------------------------------------------------------
+
+local views = { matches = {}, versus = {} }
+local viewButtons = {}
+
+-- Show `panel` only while that view is selected.
+function UI:AddToView(view, panel)
+    table.insert(views[view], panel)
+end
+
+local function ViewButton(view, text, x)
+    local b = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    b:SetSize(110, 22)
+    b:SetPoint("TOPLEFT", x, -32)
+    b:SetText(text)
+    b:SetScript("OnClick", function() UI:SetView(view) end)
+    viewButtons[view] = b
+end
+ViewButton("matches", "Matches", 250)
+ViewButton("versus", "Vs. class", 364)
+
+function UI:SetView(view)
+    self.view = view
+    self:Refresh()
+end
+
+-- Open the window on a view.
+function UI:ShowView(view)
+    self.view = view
+    if frame:IsShown() then self:Refresh() else frame:Show() end
+end
+
 function UI:Refresh()
     if not frame:IsShown() or not ns.db then return end
-    if self.RefreshBattlegroundList then self:RefreshBattlegroundList() end
-    if self.RefreshStats then self:RefreshStats() end
-    if self.RefreshMatchList then self:RefreshMatchList() end
+    for view, panels in pairs(views) do
+        for _, panel in ipairs(panels) do panel:SetShown(view == self.view) end
+        if view == self.view then viewButtons[view]:LockHighlight() else viewButtons[view]:UnlockHighlight() end
+    end
+    self:RefreshBattlegroundList()
+    if self.view == "versus" then
+        self:RefreshVersus()
+    else
+        self:RefreshStats()
+        self:RefreshMatchList()
+    end
 end
 
 function UI:SelectBG(bg)
+    self.scope = "bg"
     self.selectedBG = bg
+    self:Refresh()
+end
+
+-- "all" or "world": places only the versus view can show.
+function UI:SelectScope(scope)
+    self.scope = scope
+    self.selectedBG = nil
     self:Refresh()
 end
